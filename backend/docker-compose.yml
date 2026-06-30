@@ -1,0 +1,159 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: libraryuser
+      POSTGRES_PASSWORD: librarypass
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U libraryuser -d book_db && pg_isready -U libraryuser -d borrow_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - valkey_data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  dozzle:
+    image: amir20/dozzle:latest
+    ports:
+      - "9999:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    restart: unless-stopped
+
+  book_service:
+    build:
+      context: ./book_service
+      dockerfile: Dockerfile
+    ports:
+      - "8001:8001"
+      - "50051:50051"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://libraryuser:librarypass@postgres:5432/book_db
+      VALKEY_URL: redis://valkey:6379/0
+      JWT_SECRET_KEY: dev-secret-key-change-in-production
+      JWT_ALGORITHM: HS256
+      JWT_EXPIRATION_MINUTES: "60"
+      GRPC_PORT: "50051"
+      LOG_LEVEL: "INFO"
+      BOOK_CACHE_TTL_SECONDS: "300"
+      IDEMPOTENCY_TTL_SECONDS: "86400"
+      DB_POOL_SIZE: "20"
+      DB_MAX_OVERFLOW: "10"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+
+  borrow_service:
+    build:
+      context: ./borrow_service
+      dockerfile: Dockerfile
+    ports:
+      - "8002:8002"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://libraryuser:librarypass@postgres:5432/borrow_db
+      VALKEY_URL: redis://valkey:6379/0
+      JWT_SECRET_KEY: dev-secret-key-change-in-production
+      JWT_ALGORITHM: HS256
+      JWT_EXPIRATION_MINUTES: "60"
+      GRPC_BOOK_SERVICE_HOST: book_service
+      GRPC_BOOK_SERVICE_PORT: "50051"
+      GRPC_TIMEOUT_SECONDS: "5.0"
+      LOG_LEVEL: "INFO"
+      MAX_CONCURRENT_BORROWS: "5"
+      BORROW_DURATION_DAYS: "14"
+      FINE_RATE_PER_DAY: "1.00"
+      MAX_FINE_PER_RECORD: "500.00"
+      FINE_BLOCKING_THRESHOLD: "50.00"
+      LOCK_TIMEOUT_SECONDS: "5.0"
+      LOCK_EXPIRY_SECONDS: "10"
+      IDEMPOTENCY_TTL_SECONDS: "86400"
+      DB_POOL_SIZE: "20"
+      DB_MAX_OVERFLOW: "10"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      book_service:
+        condition: service_started
+
+  celery_worker:
+    build:
+      context: ./borrow_service
+      dockerfile: Dockerfile
+    command: celery -A borrow_service.tasks.celery_app worker --loglevel=info
+    environment:
+      DATABASE_URL: postgresql+asyncpg://libraryuser:librarypass@postgres:5432/borrow_db
+      VALKEY_URL: redis://valkey:6379/0
+      JWT_SECRET_KEY: dev-secret-key-change-in-production
+      GRPC_BOOK_SERVICE_HOST: book_service
+      GRPC_BOOK_SERVICE_PORT: "50051"
+      GRPC_TIMEOUT_SECONDS: "5.0"
+      LOG_LEVEL: "INFO"
+      MAX_CONCURRENT_BORROWS: "5"
+      BORROW_DURATION_DAYS: "14"
+      FINE_RATE_PER_DAY: "1.00"
+      MAX_FINE_PER_RECORD: "500.00"
+      FINE_BLOCKING_THRESHOLD: "50.00"
+      LOCK_TIMEOUT_SECONDS: "5.0"
+      LOCK_EXPIRY_SECONDS: "10"
+      DB_POOL_SIZE: "20"
+      DB_MAX_OVERFLOW: "10"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      book_service:
+        condition: service_started
+
+  celery_beat:
+    build:
+      context: ./borrow_service
+      dockerfile: Dockerfile
+    command: celery -A borrow_service.tasks.celery_app beat --loglevel=info
+    environment:
+      DATABASE_URL: postgresql+asyncpg://libraryuser:librarypass@postgres:5432/borrow_db
+      VALKEY_URL: redis://valkey:6379/0
+      JWT_SECRET_KEY: dev-secret-key-change-in-production
+      GRPC_BOOK_SERVICE_HOST: book_service
+      GRPC_BOOK_SERVICE_PORT: "50051"
+      GRPC_TIMEOUT_SECONDS: "5.0"
+      LOG_LEVEL: "INFO"
+      MAX_CONCURRENT_BORROWS: "5"
+      BORROW_DURATION_DAYS: "14"
+      FINE_RATE_PER_DAY: "1.00"
+      MAX_FINE_PER_RECORD: "500.00"
+      FINE_BLOCKING_THRESHOLD: "50.00"
+      LOCK_TIMEOUT_SECONDS: "5.0"
+      LOCK_EXPIRY_SECONDS: "10"
+      DB_POOL_SIZE: "20"
+      DB_MAX_OVERFLOW: "10"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      celery_worker:
+        condition: service_started
+
+volumes:
+  postgres_data:
+  valkey_data:

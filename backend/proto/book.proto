@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package library;
+
+service BookAvailabilityService {
+  rpc CheckAvailability(BookRequest) returns (AvailabilityResponse);
+  rpc DecrementQuantity(BookRequest) returns (QuantityUpdateResponse);
+  rpc IncrementQuantity(BookRequest) returns (QuantityUpdateResponse);
+}
+
+message BookRequest {
+  string book_id = 1;
+}
+
+message AvailabilityResponse {
+  string book_id = 1;
+  int32 available_quantity = 2;
+  bool found = 3;
+}
+
+message QuantityUpdateResponse {
+  string book_id = 1;
+  int32 updated_quantity = 2;
+  bool success = 3;
+  string error_message = 4;
+}
